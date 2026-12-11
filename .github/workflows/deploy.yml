@@ -1,0 +1,45 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  ROLE_ARN: arn:aws:iam::758202448782:role/parks-api-deploy
+  ECR_REPO: parks-api
+  SERVICE: parks-api
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push
+        run: |
+          image="${{ steps.ecr.outputs.registry }}/$ECR_REPO"
+          docker build -t "$image:main" -t "$image:$GITHUB_SHA" .
+          docker push --all-tags "$image"
+
+      - name: Redeploy
+        run: |
+          aws ecs update-service --cluster host --service "$SERVICE" --force-new-deployment --query service.serviceName --output text
+          aws ecs wait services-stable --cluster host --services "$SERVICE"
